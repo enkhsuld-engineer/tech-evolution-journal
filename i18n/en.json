@@ -91,7 +91,7 @@
 
   "pj": {
     "inv_stack": {
-      "title": "Three-Phase Inverter Control Stack",
+      "title": "Three-Phase Inverter Control Simulation",
       "shortTitle": "Three-Phase Inverter",
       "meta": "dq current control • SVPWM • PLL control",
       "desc": "A simulation case study of an 800 V inverter, covering dq current control, feedforward, decoupling, and SVPWM. Hardware deployment and dead-time compensation remain future work."
