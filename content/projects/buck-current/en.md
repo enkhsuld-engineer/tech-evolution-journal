@@ -1,5 +1,237 @@
-# Current-Controlled Buck
+## Overview and Scope
 
-Status: Early stage
+This project documents the design and bench implementation of a current-controlled synchronous buck converter (chopper) using the TI EK-TM4C129EXL microcontroller.
 
-Documentation coming soon.
+The objective was to integrate a two-switch power stage with complementary PWM, switching-synchronized current acquisition, digital PI regulation and software protection. The prototype was commissioned in open loop before closed-loop current-reference tests were performed using Code Composer Studio (CCS).
+
+> **Validation scope:** a functional hardware prototype and its embedded current-control loop were demonstrated. The model was evaluated in a software-only simulation (SIL environment); hardware-in-the-loop (HIL) testing was not performed. The bench results document switching timing and current-feedback response.
+
+## System Parameters
+
+| Parameter | Value |
+| --- | --- |
+| Converter topology | Two-switch synchronous buck |
+| Nominal DC input | 24 V |
+| Nominal inductance | 1 mH |
+| Nominal load | 10 Ω resistive load |
+| DC input bulk capacitor | 470 µF / 50 V (schematic) |
+| Output capacitor | 470 µF (schematic) |
+| Power MOSFETs | 2 × IRLZ44N |
+| Gate driver | IR2101, 12 V supply |
+| Switching frequency | 20 kHz |
+| Current sampling / control frequency | 20 kHz |
+| Control update interval | 50 µs |
+| Configured PWM dead time | 2 µs |
+| Duty command limits | 0–100% |
+| Controller | TI EK-TM4C129EXL |
+| Current sensor | ACS712-05B, ±5 A Hall-effect module, 185 mV/A typical |
+| ADC | 12-bit, single-ended, nominal 3.3 V reference |
+| Prototype construction | Modular perfboard assembly and wired interconnections |
+| Software | Embedded C, TivaWare, Code Composer Studio |
+| Software overcurrent threshold | Nominal ±4 A |
+
+## Hardware Design and Component Selection
+
+### Power-stage schematic
+
+![Hardware schematic showing the 24 V synchronous buck half bridge, LC output network, IR2101 bootstrap gate driver and ACS712 load-current sensing circuit](content/projects/buck-current/hardware-schematic.webp)
+
+*Figure 1. Hardware schematic: power conversion, gate drive and analog current-feedback circuits.*
+
+The hardware uses a two-switch synchronous buck topology. The low-side MOSFET provides an actively controlled freewheeling path instead of relying exclusively on a rectifier diode. This enables investigation of complementary PWM, dead time and current feedback using a compact, low-voltage power stage.
+
+### Power-stage components
+
+The following design rationale describes the functions and trade-offs of the selected components. The prototype prioritized affordable, available parts and ease of assembly over size, efficiency and optimized electromagnetic performance.
+
+| Component | Selection | Design rationale |
+| --- | --- | --- |
+| DC supply | 24 V nominal | Provides a practical low-voltage test platform for switching and current-control experiments. |
+| Q1, Q2 | IRLZ44N, 55 V N-channel MOSFETs | Through-hole package suits perfboard construction. Low on-state resistance helps limit conduction loss; the voltage rating provides nominal headroom over the DC input, subject to switching overshoot and thermal verification. |
+| L1 | 1 mH | Limits switching-cycle current ripple and provides a predictable inductive energy-storage element for control experiments. |
+| Input bulk capacitor | 470 µF / 50 V | Provides local energy storage and reduces supply-voltage variation caused by pulsed converter input current. |
+| C4 | 470 µF | Forms an LC output network with the inductor, smoothing the voltage delivered to the load. |
+| Load | 10 Ω resistor | Provides a repeatable, straightforward operating point without the complications of a motor or battery load. |
+
+As an illustrative ideal operating point, at 24 V input, 50% duty and 20 kHz switching, the buck conversion relationship gives 12 V output and 1.2 A load current. With a 1 mH inductor, the estimated peak-to-peak inductor ripple is approximately 0.30 A in continuous conduction. These are design estimates, not measured hardware results; dead time, losses and component tolerances affect the actual values.
+
+### Gate-drive design
+
+The IR2101 provides separate high-side and low-side gate-drive outputs controlled by the MCU PWM signals. Its floating high-side channel supports bootstrap operation, allowing both power switches to be N-channel MOSFETs without a separate floating supply. A 12 V driver supply is used in the schematic.
+
+- A Schottky diode and 100 nF bootstrap capacitor provide the floating high-side gate supply. The capacitor recharges when the switching node is low.
+- The 22 Ω series gate resistors limit gate-current transients and help control switching slew rate and ringing.
+- The 10 kΩ gate-to-source resistors establish a passive off-state bias.
+- The 100 nF and 10 µF driver-supply capacitors provide local decoupling.
+- Complementary PWM and non-overlap timing are generated by the MCU.
+
+The bootstrap network, gate resistors and switching layout were practical prototype choices. Their final sizing, supply droop, gate ringing and thermal margins should be characterized for a dedicated PCB; no optimization or absolute maximum margin is claimed.
+
+### Current sensing and analog conditioning
+
+The ACS712-05B was used as an economical Hall-effect current-feedback module with a nominal ±5 A optimized measurement range and typical 185 mV/A sensitivity. Its nominal zero-current output is 2.5 V on a 5 V supply. A low-resistance primary current path reduces insertion loss, while the integrated Hall sensing simplifies the interface compared with developing a separate shunt amplifier.
+
+The 1 nF FILTER-pin capacitor limits the sensor bandwidth, the 100 nF supply capacitor provides local decoupling, and the 1 kΩ / 10 nF output network adds first-order filtering (nominal cutoff approximately 15.9 kHz). The resulting analog signal is acquired by the MCU's single-ended ADC.
+
+In the illustrated hardware schematic, the current sensor is located after the output-capacitor branch and therefore measures load current rather than instantaneous inductor current. This distinction matters when interpreting switching ripple, control response and overcurrent protection.
+
+The 5 V sensor output also requires careful interfacing to a nominal 3.3 V ADC. At the upper end of the sensor's ±5 A range the nominal output can reach about 3.43 V, which exceeds the intended ADC conversion range. The RC network shown is a filter, not a voltage divider or clamp. A future design should include validated scaling and input protection with sufficient headroom, including fault conditions.
+
+## Control Architecture
+
+### Simulation model
+
+The simulation model uses a series inductor and resistive load with current feedback and complementary switching commands. The hardware schematic above additionally shows an output capacitor; the simulation is presented as a control-development model rather than an exact reproduction of every hardware component.
+
+![Synchronous buck model with current and voltage measurements and discrete PI feedback](content/projects/buck-current/simulation-model.webp)
+
+*Figure 2. Simscape model of the synchronous buck power stage and current-control loop. The voltage measurement is used for observation, not voltage regulation.*
+
+### Signal flow
+
+1. Acquire the current-sensor signal with a PWM-triggered ADC conversion.
+2. Convert the ADC count to current using the configured sensor offset, sensitivity and polarity.
+3. Check the raw measurement against the software overcurrent threshold.
+4. Filter the measured current and calculate the current-reference error.
+5. Apply the discrete PI controller and limit the duty command.
+6. Update the complementary PWM and ADC trigger position together.
+
+The firmware supports manual duty control for commissioning and closed-loop PI regulation for reference tracking. Both use the same PWM and acquisition peripherals.
+
+## Embedded Control Implementation
+
+### PWM generation
+
+Complementary PWM signals are generated by the microcontroller's hardware PWM module. The configured dead band separates the switching commands to avoid simultaneous turn-on. PWM and acquisition timing share synchronized timebases.
+
+| Signal | MCU pin | Function |
+| --- | --- | --- |
+| Q1 PWM | PF3 / M0PWM3 | High-side switching command |
+| Q2 PWM | PF2 / M0PWM2 | Low-side switching command |
+| Current feedback | PE4 / AIN9 | Analog sensor input |
+| ADC ISR marker | PD0 | Interrupt execution timing |
+
+### Synchronized current acquisition
+
+A separate PWM generator triggers the ADC once per switching period. The trigger position is adjusted with duty to target the interior of the high-side pulse, rather than sampling at an arbitrary software interval.
+
+The single-ended ADC acquires the analog output of the ACS712 module. The ADC interrupt processes the measurement and applies a first-order digital filter to reduce noise in the feedback signal. A GPIO timing marker allows the acquisition interrupt to be observed alongside the PWM on an oscilloscope.
+
+### Digital current regulation
+
+The current loop regulates the difference between the reference and filtered feedback. The PI output is expressed in duty-cycle percent and constrained to the configured operating range. Conditional integration limits integrator windup, and the integral state is initialized from the existing duty command when the controller is enabled.
+
+The current reference, PI gains and manual duty command can be adjusted at runtime from CCS. No outer voltage-control loop is implemented.
+
+### Protection and diagnostics
+
+- PWM run permission is separate from the PI enable.
+- The software overcurrent check uses the raw current measurement and latches a fault when the nominal ±4 A threshold is reached.
+- A fault disables the PWM outputs and requires an explicit reset request.
+- CCS live variables and graphs expose raw and filtered current, duty, and controller state.
+- Low-rate UART reporting is separated from the high-rate ADC and control interrupt.
+
+The overcurrent threshold depends on sensor calibration and ADC range. Because the illustrated sensor measures load current downstream of the output-capacitor branch, it cannot directly detect every power-stage or inductor-current fault. The firmware threshold is not an independently validated hardware safety mechanism.
+
+## Simulation Results
+
+The software-only simulation was used to examine the current-control structure before hardware testing. The illustrated case uses the following discrete PI model settings.
+
+| Simulation parameter | Value |
+| --- | --- |
+| Current reference | 2.1 A |
+| Proportional gain, Kp | 0.05 |
+| Integral gain, Ki | 500 |
+
+These are the simulation controller settings, not the independently tuned duty-percent gains of the embedded firmware.
+
+![Simulated current response approaching the 2.1 A operating level](content/projects/buck-current/simulation-current.webp)
+
+*Figure 3. Simulated current response, approaching approximately 2.1 A with switching ripple.*
+
+![Simulated load-voltage response approaching approximately 21 V](content/projects/buck-current/simulation-voltage.webp)
+
+*Figure 4. Simulated resistive-load voltage response, approximately 21 V at steady state.*
+
+## Hardware Implementation and Experimental Results
+
+### Bench setup
+
+The prototype integrates the chopper power stage, gate driver, microcontroller, analog current sensor and resistive load. Commissioning included open-loop duty changes, sensor-offset and polarity checks, switching-timing verification and closed-loop reference changes.
+
+![Assembled chopper prototype with microcontroller boards, wired interconnections, power stage, toroidal inductor and resistive load](content/projects/buck-current/hardware-setup.webp)
+
+*Figure 5. Physical bench prototype assembled using perfboards, development boards, off-the-shelf modules and wired interconnections.*
+
+The prototype was intentionally built around available development boards and low-cost modules rather than dedicated control and power PCBs. This kept the cost of the initial implementation low and allowed the control concept to be developed and verified before investing in custom hardware.
+
+### Complementary switching and dead time
+
+![Oscilloscope capture of complementary switching commands and their non-overlap interval](content/projects/buck-current/pwm-deadtime.png)
+
+*Figure 6. Oscilloscope capture showing non-overlapping switching transitions.*
+
+The capture shows a separation between the falling and rising transitions. The firmware was configured for a nominal 2 µs dead time; the image is qualitative evidence of non-overlap rather than a cursor-based measurement of the configured interval.
+
+### ADC synchronization
+
+![Oscilloscope capture of PWM-related acquisition timing](content/projects/buck-current/adc-timing.png)
+
+*Figure 7. Oscilloscope capture showing the repeated PWM-related acquisition timing signals.*
+
+The GPIO marker allows the ADC ISR timing to be examined relative to the PWM. The marker represents interrupt execution rather than the ADC sampling aperture itself.
+
+### Closed-loop current-reference response
+
+![Raw and filtered current feedback during hardware reference-change testing](content/projects/buck-current/current-response.webp)
+
+*Figure 8. Hardware current feedback recorded in CCS. Blue: raw sensor-derived current. Orange: digitally filtered current. The horizontal axis is debugger sample index.*
+
+The measured feedback responds to successive reference changes, reaching operating levels of approximately 1.2 A, 1.6 A, 1.45 A and 2.0 A, then returning to approximately 1.45 A. Both increasing and decreasing reference changes are visible.
+
+The filtered current follows the changes while attenuating variation in the raw signal. This result demonstrates closed-loop current response on the physical prototype.
+
+## Engineering Challenges and Lessons Learned
+
+### Current measurement and ADC noise
+
+The most significant challenge during hardware commissioning was the quality of the current-feedback signal. The low-cost ACS712 module and single-ended ADC path produced a noisy measurement under switching conditions. Sensor offset and polarity also required attention before the feedback became useful for regulation.
+
+The perfboard construction and wired interconnections limit control over signal-return paths, high-frequency current loops and coupling between switching and measurement circuits. These are plausible contributors to the observed noise, although their individual contributions were not isolated experimentally.
+
+PWM-synchronized acquisition, offset and polarity correction, digital filtering, and live inspection of ADC statistics were used to obtain a usable feedback signal. Filtering improved the response observed in CCS, but it does not eliminate systematic sensor errors or establish absolute current-measurement accuracy.
+
+### Cost and hardware constraints
+
+Cost was the primary design constraint. The development boards, perfboards and inexpensive modules enabled a functioning prototype without the expense of custom PCB fabrication and a higher-performance measurement chain. The trade-off was limited repeatability of the physical layout and measurement quality.
+
+The software implementation achieved the intended switching, acquisition and regulation functions. The main opportunity for improvement is therefore the electrical implementation and sensing chain rather than a complete redesign of the control algorithm.
+
+## Next Development: Integrated Converter Platform
+
+The next project will move from a wired prototype to a complete PCB-based converter system, integrating the controller, measurement interfaces, power electronics and protection into a coordinated hardware and firmware design.
+
+| Area | Planned improvement |
+| --- | --- |
+| Control board | Design a dedicated MCU PCB with sensing, gate-drive interfaces, communications and debug access. |
+| Power board | Design a dedicated power-stage PCB with controlled switching-current loops, grounding, decoupling and thermal design. |
+| Current sensing | Select a higher-performance sensor and develop a conditioned ADC front end; evaluate differential acquisition where supported. |
+| ADC strategy | Evaluate two synchronized current samples per PWM period (40 kS/s at 20 kHz PWM), while retaining a 20 kHz PI update rate. |
+| Software timing | Assess sample placement away from switching transitions, averaging or other estimators, ISR execution time and control latency. |
+| Validation | Extend software-only simulation and bench testing with HIL testing, including repeatable reference changes and fault scenarios. |
+
+Two samples per PWM period are intended to provide more information about measurement variation and reduce sensitivity to noisy individual readings. For direct inductor-ripple observation, the sensing location would also need to be reconsidered. Their timing and processing will be evaluated against the switching waveform: averaging does not necessarily remove correlated ripple, offset or switching interference. The second sample must not compromise control-loop timing.
+
+## Conclusion
+
+The project demonstrates an end-to-end embedded current-control implementation, from a simulated power stage to functioning hardware. Complementary PWM, synchronized acquisition and closed-loop response were demonstrated on a cost-constrained prototype.
+
+The most valuable outcome was identifying the gap between a functioning control algorithm and a robust measurement and power-electronics implementation. This prototype establishes a practical foundation for the next generation of custom control and power boards. Precision calibration, quantitative transient characterization, dedicated protection validation and HIL testing remain outside the completed scope.
+
+
+## Component References
+
+- [IRLZ44N — Infineon product information](https://www.infineon.com/part/IRLZ44N)
+- [IR2101 — Infineon gate-driver datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-ir2101-ds-en.pdf)
+- [ACS712 — Allegro MicroSystems datasheet](https://www.allegromicro.com/-/media/files/datasheets/acs712-datasheet.pdf)
+- [TM4C129ENCPDT — Texas Instruments datasheet](https://www.ti.com/lit/ds/symlink/tm4c129encpdt.pdf)
