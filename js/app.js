@@ -133,9 +133,9 @@ function loadProjects(){
       meta_key:'projects.pj.buck_current.meta',
       desc_key:'projects.pj.buck_current.desc',
 
-      phase_key:'projects.phases.not_started',
-      progress: 0,
-      last_update:'2026-03-05',
+      phase_key:'projects.phases.complete',
+      progress: 100,
+      last_update:'2026-12-18',
 
       content: {
         en: 'content/projects/buck-current/en.md',
