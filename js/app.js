@@ -111,7 +111,7 @@ function loadProjects(){
     },
     {
       id:'dual-mcu',
-      pinned:true,
+      pinned:false,
       title_key:'projects.pj.dual_mcu.title',
       meta_key:'projects.pj.dual_mcu.meta',
       desc_key:'projects.pj.dual_mcu.desc',
@@ -128,7 +128,7 @@ function loadProjects(){
     },
     {
       id:'buck-current',
-      pinned:false,
+      pinned:true,
       title_key:'projects.pj.buck_current.title',
       meta_key:'projects.pj.buck_current.meta',
       desc_key:'projects.pj.buck_current.desc',
