@@ -117,7 +117,7 @@ function loadProjects(){
       desc_key:'projects.pj.dual_mcu.desc',
 
       phase_key:'projects.phases.validation',
-      progress: 75,
+      progress: 50,
       last_update:'2026-04-21',
 
       content: {
@@ -135,7 +135,7 @@ function loadProjects(){
 
       phase_key:'projects.phases.complete',
       progress: 100,
-      last_update:'2026-12-18',
+      last_update:'2026-10-18',
 
       content: {
         en: 'content/projects/buck-current/en.md',
