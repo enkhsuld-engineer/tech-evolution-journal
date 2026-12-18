@@ -106,10 +106,10 @@
     },
 
     "buck_current": {
-      "title": "Current-controlled buck (chopper)",
+      "title": "Current-Controlled Buck (Chopper)",
       "shortTitle": "Гүйдлийн удирдлагатай Buck",
-      "meta": "2 switch • 1 inductor • 10 kHz current loop",
-      "desc": "Plant modeling, коэффициент тохируулга, гүйдлийн контрол цикл tuning болон implementation-ийн үндсэн алхмуудыг харуулсан суурь reference design."
+      "meta": "Синхрон buck • 20 kHz • PI удирдлага",
+      "desc": "TI TM4C129EXL дээр complementary PWM, синхрон ADC sampling, дижитал гүйдлийн удирдлага болон туршилтын баталгаажуулалтыг хэрэгжүүлсэн бодит прототип."
     }
   }
 },

@@ -105,10 +105,10 @@
     },
 
     "buck_current": {
-      "title": "Current-Controlled Buck (Chopper) Reference Build",
+      "title": "Current-Controlled Buck (Chopper)",
       "shortTitle": "Current-Controlled Buck",
-      "meta": "2-switch • 1-inductor • 10 kHz current loop",
-      "desc": "Clean baseline reference design showing plant modeling, duty scaling, current loop tuning, and implementation steps."
+      "meta": "Synchronous buck • 20 kHz • embedded PI control",
+      "desc": "A hardware prototype integrating complementary PWM, synchronized ADC acquisition, digital current control and bench validation on the TI TM4C129EXL."
     }
   }
 },
